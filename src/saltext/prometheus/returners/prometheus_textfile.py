@@ -130,6 +130,13 @@ is enabled.
 
     prometheus_textfile.raw_version: true
 
+.. deprecated:: 2.3.0
+
+    The ``salt_version`` metric is a numeric gauge and cannot represent Salt
+    versions like ``3006.10`` correctly (it is reported as ``3006.1``).
+    Use the ``salt_version`` label of the ``salt_version_tagged`` metric instead.
+    ``salt_version`` is kept for now for backwards compatibility.
+
 """
 
 import logging
@@ -351,7 +358,10 @@ def returner(ret):  # pylint: disable=too-many-statements
             "value": now,
         },
         "salt_version": {
-            "help": "Version of installed Salt package",
+            "help": (
+                "DEPRECATED, use salt_version_tagged. Version of installed Salt package "
+                "as a number, which is lossy (3006.10 is reported as 3006.1)"
+            ),
             "value": __grains__["saltversion"].split("+", maxsplit=1)[0],
         },
         "salt_version_tagged": {

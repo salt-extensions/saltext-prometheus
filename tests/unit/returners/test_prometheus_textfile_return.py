@@ -10,6 +10,11 @@ import salt.version
 
 from saltext.prometheus.returners import prometheus_textfile
 
+SALT_VERSION_HELP = (
+    "DEPRECATED, use salt_version_tagged. Version of installed Salt package "
+    "as a number, which is lossy (3006.10 is reported as 3006.1)"
+)
+
 
 @pytest.fixture()
 def root_dir(tmp_path):
@@ -111,7 +116,7 @@ def test_basic_prometheus_output_with_default_options(job_ret, cache_dir, opts):
                 "# TYPE salt_last_started gauge",
                 "# HELP salt_last_completed Time of last state run completion",
                 "# TYPE salt_last_completed gauge",
-                "# HELP salt_version Version of installed Salt package",
+                f"# HELP salt_version {SALT_VERSION_HELP}",
                 "# TYPE salt_version gauge",
                 "salt_version {}".format(  # pylint: disable=consider-using-f-string
                     salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -198,7 +203,7 @@ def test_when_add_state_name_is_set_then_correct_output_should_be_in_correct_fil
                 "# TYPE salt_last_started gauge",
                 "# HELP salt_last_completed Time of last state run completion",
                 "# TYPE salt_last_completed gauge",
-                "# HELP salt_version Version of installed Salt package",
+                f"# HELP salt_version {SALT_VERSION_HELP}",
                 "# TYPE salt_version gauge",
                 'salt_version{{state="{}"}} {}'.format(  # pylint: disable=consider-using-f-string
                     state_name, salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -268,7 +273,7 @@ def test_prometheus_output_with_show_failed_state_and_add_sls_name_options_and_a
         "# TYPE salt_last_started gauge",
         "# HELP salt_last_completed Time of last state run completion",
         "# TYPE salt_last_completed gauge",
-        "# HELP salt_version Version of installed Salt package",
+        f"# HELP salt_version {SALT_VERSION_HELP}",
         "# TYPE salt_version gauge",
         "salt_version {}".format(  # pylint: disable=consider-using-f-string
             salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -400,7 +405,7 @@ def test_fail_comments_lengths(job_ret, cache_dir, opts):
         "# TYPE salt_last_started gauge",
         "# HELP salt_last_completed Time of last state run completion",
         "# TYPE salt_last_completed gauge",
-        "# HELP salt_version Version of installed Salt package",
+        f"# HELP salt_version {SALT_VERSION_HELP}",
         "# TYPE salt_version gauge",
         "salt_version {}".format(  # pylint: disable=consider-using-f-string
             salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -475,7 +480,7 @@ def test_fail_comments_lengths(job_ret, cache_dir, opts):
         "# TYPE salt_last_started gauge",
         "# HELP salt_last_completed Time of last state run completion",
         "# TYPE salt_last_completed gauge",
-        "# HELP salt_version Version of installed Salt package",
+        f"# HELP salt_version {SALT_VERSION_HELP}",
         "# TYPE salt_version gauge",
         "salt_version {}".format(  # pylint: disable=consider-using-f-string
             salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -701,7 +706,7 @@ def test_add_state_name_adds_salt_aborted_label(
                 "# TYPE salt_last_started gauge",
                 "# HELP salt_last_completed Time of last state run completion",
                 "# TYPE salt_last_completed gauge",
-                "# HELP salt_version Version of installed Salt package",
+                f"# HELP salt_version {SALT_VERSION_HELP}",
                 "# TYPE salt_version gauge",
                 'salt_version{{state="{}"}} {}'.format(  # pylint: disable=consider-using-f-string
                     state_name, salt.version.__version__.split("rc", maxsplit=1)[0]
@@ -735,3 +740,45 @@ def test_add_state_name_adds_salt_aborted_label(
             )
         )
     assert salt_prom == expected
+
+
+@pytest.mark.parametrize("version", ["3006.10", "3006.20"])
+def test_salt_version_tagged_is_exact_and_numeric_gauge_is_deprecated(
+    version, job_ret, cache_dir, opts
+):
+    """
+    Refs https://github.com/salt-extensions/saltext-prometheus/issues/38
+
+    ``salt_version`` is a numeric Gauge, so a trailing zero is lost
+    (``3006.10`` becomes ``3006.1``). It is deprecated in favor of the
+    ``salt_version`` label of ``salt_version_tagged``, which is exact.
+    """
+    salt_version = salt_version_tagged = salt_version_help = None
+
+    with (
+        patch("saltext.prometheus.returners.prometheus_textfile.__opts__", opts, create=True),
+        patch("saltext.prometheus.returners.prometheus_textfile.__salt__", {}, create=True),
+        patch(
+            "saltext.prometheus.returners.prometheus_textfile.__grains__",
+            {"saltversion": version},
+            create=True,
+        ),
+    ):
+        prometheus_textfile.returner(job_ret)
+
+    with salt.utils.files.fopen(
+        os.path.join(cache_dir, "prometheus_textfile", "salt.prom")
+    ) as prom_file:
+        for line in prom_file:
+            if line.startswith("# HELP salt_version "):
+                salt_version_help = line
+            elif line.startswith("salt_version "):
+                salt_version = line.split()[1]
+            elif line.startswith("salt_version_tagged"):
+                salt_version_tagged = re.search('salt_version="(.+?)"', line).groups()[0]
+
+    assert salt_version_tagged == version
+    assert "DEPRECATED" in salt_version_help
+    assert "salt_version_tagged" in salt_version_help
+    # Documented lossy behavior of the deprecated numeric gauge
+    assert salt_version == str(float(version))
